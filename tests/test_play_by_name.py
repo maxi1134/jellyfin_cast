@@ -374,3 +374,88 @@ async def test_shuffle_with_an_unknown_id(hass: HomeAssistant, aioclient_mock: A
     cast = await setup(hass)
     answer = await play(hass, item_id=ITEM, shuffle=True)
     assert answer["ok"] is False and "No item with id" in answer["error"] and cast.sent == []
+
+
+# ---- from the first episode, in order ---------------------------------------------------------
+
+
+def episode(season: int | None, number: int | None, name: str | None = None) -> dict:
+    code = f"{season if season is not None else 99:02d}{number if number is not None else 99:02d}"
+    return {"Id": code.rjust(32, "e"), "Name": name or f"S{season}E{number}", "Type": "Episode",
+            "SeriesName": "Futurama", "ParentIndexNumber": season, "IndexNumber": number}
+
+
+async def test_show_from_the_first_episode(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> None:
+    specials = [episode(0, 2, "Special"), episode(0, 5, "Another special")]
+    regular = [episode(1, 1), episode(1, 2), episode(2, 1), episode(10, 1)]
+    bonus = [episode(None, None, "Trailer"), episode(1, 1, "Pilot 01")]  # a bonus folder numbered like episodes
+    aioclient_mock.get(f"{BASE}/Items?searchTerm=Futurama", json=items(SHOW))
+    # Jellyfin's own order: specials first, then each season folder (a bonus folder after the seasons).
+    aioclient_mock.get(f"{BASE}/Shows/{SHOW['Id']}/Episodes", json=items(*specials, *regular, *bonus))
+    cast = await setup(hass)
+    answer = await play(hass, name="Futurama", item_type="Series", episode="first")
+    assert answer["ok"] is True, answer
+    assert answer["episode_choice"] == "first" and answer["queue_length"] == 8
+    assert answer["name"] == "S1E1" and (answer["season"], answer["episode"]) == (1, 1)
+    assert answer["series_id"] == "5e1e5000000000000000000000000001"
+    # Jellyfin's order stands (the bonus pilot is not slipped in after S1E1), specials move to the end.
+    want = [e["Id"] for e in regular + bonus + specials]
+    assert queue_of(cast) == want and answer["item_id"] == want[0]
+    q = query(aioclient_mock, 1)
+    assert q["userId"] == "u1" and q["isMissing"] == "false" and "limit" not in q
+    assert not any("/Shows/NextUp" in str(call[1]) for call in aioclient_mock.mock_calls)
+
+
+async def test_first_stops_a_long_show_at_200(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> None:
+    many = [episode(1 + n // 25, 1 + n % 25) for n in range(446)]
+    aioclient_mock.get(f"{BASE}/Items?searchTerm=Kaamelott", json=items({**SHOW, "Name": "Kaamelott"}))
+    aioclient_mock.get(f"{BASE}/Shows/{SHOW['Id']}/Episodes", json=items(*many))
+    cast = await setup(hass)
+    answer = await play(hass, name="Kaamelott", episode="first")
+    assert answer["ok"] is True and answer["queue_length"] == 200, answer
+    assert queue_of(cast) == [e["Id"] for e in many[:200]]
+    assert len(json.dumps(cast.sent[0][1])) < 60000
+
+
+async def test_first_for_a_show_by_id(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> None:
+    aioclient_mock.get(f"{BASE}/Items?ids=5e1e5000000000000000000000000001", json=items(SHOW))
+    aioclient_mock.get(f"{BASE}/Shows/{SHOW['Id']}/Episodes", json=items(*EPISODES))
+    cast = await setup(hass)
+    answer = await play(hass, item_id=SHOW["Id"], item_type="Series", episode="first")
+    assert answer["ok"] is True and answer["episode_choice"] == "first", answer
+    assert queue_of(cast) == [e["Id"] for e in EPISODES] and answer["item_id"] == EPISODES[0]["Id"]
+
+
+async def test_random_episode_of_a_show_by_id(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> None:
+    aioclient_mock.get(f"{BASE}/Items?ids=5e1e5000000000000000000000000001", json=items(SHOW))
+    aioclient_mock.get(f"{BASE}/Items?sortBy=Random", json=items(EPISODE))
+    cast = await setup(hass)
+    answer = await play(hass, item_id=SHOW["Id"], episode="random")
+    assert answer["ok"] is True and answer["episode_choice"] == "random", answer
+    assert played(cast) == {"Id": ITEM, "Type": "Episode", "MediaType": "Video", "IsFolder": False}
+
+
+async def test_shuffle_wins_over_first(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> None:
+    aioclient_mock.get(f"{BASE}/Items?searchTerm=Futurama", json=items(SHOW))
+    aioclient_mock.get(f"{BASE}/Items?parentId={SHOW['Id']}", json=items(*EPISODES))
+    cast = await setup(hass)
+    answer = await play(hass, name="Futurama", episode="first", shuffle=True)
+    assert answer["ok"] is True and answer["episode_choice"] == "shuffle", answer
+    assert len(queue_of(cast)) == 200
+
+
+async def test_first_ignored_for_a_movie(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> None:
+    aioclient_mock.get(f"{BASE}/Items?searchTerm=The%20Matrix", json=items(MOVIE))
+    cast = await setup(hass)
+    answer = await play(hass, name="The Matrix", episode="first")
+    assert answer["ok"] is True and "episode_choice" not in answer, answer
+    assert played(cast) == {"Id": ITEM, "Type": "Movie", "MediaType": "Video", "IsFolder": False}
+
+
+async def test_first_for_a_show_without_episodes(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> None:
+    aioclient_mock.get(f"{BASE}/Items?searchTerm=Futurama", json=items(SHOW))
+    aioclient_mock.get(f"{BASE}/Shows/{SHOW['Id']}/Episodes", json=items())
+    cast = await setup(hass)
+    answer = await play(hass, name="Futurama", episode="first")
+    assert answer["ok"] is False and answer["error"] == "'Futurama' has no episode to play", answer
+    assert cast.sent == []
