@@ -4,6 +4,7 @@
   <a href="#the-token"><img src="https://img.shields.io/badge/Token-not_an_API_key-d29922" alt="Ask me how I know"></a>
   <a href="#playing-by-name"><img src="https://img.shields.io/badge/Play-by_name-0e8a16" alt="Just say Futurama"></a>
   <a href="#shuffling-a-show"><img src="https://img.shields.io/badge/Shuffle-until_you_stop_it-8250df" alt="200 episodes. Good luck finishing that"></a>
+  <a href="#from-the-first-episode"><img src="https://img.shields.io/badge/Binge-from_S01E01-0969da" alt="Start at the beginning, like a normal person"></a>
   <a href="#skipping"><img src="https://img.shields.io/badge/Skip-next_%26_previous-1f6feb" alt="Because the next button said no"></a>
   <a href="#good-to-know"><img src="https://img.shields.io/badge/Good_to_know-the_fine_print-cf222e" alt="Read this before yelling at me"></a>
 </p>
@@ -78,7 +79,7 @@ response_variable: cast
 | `item_id` | one of these two | A Jellyfin item id, with or without dashes (see [*Finding an item_id*](#finding-an-item_id)) |
 | `item_type` | no | With a name: only look for `Movie`, `Series` (shows), `Episode` or `Video`. With an item_id: its type (`Video` by default) |
 | `library` | no | With a name: only look in that library, like `Movies` or `TV Shows` |
-| `episode` | no | For a show: `next_up` (default) or `random` |
+| `episode` | no | For a show: `next_up` (default), `random`, or `first` (see [*From the first episode*](#from-the-first-episode)) |
 | `shuffle` | no | For a show: random episodes until you stop it (see [*Shuffling a show*](#shuffling-a-show)) |
 | `audio_stream_index` | no | Jellyfin stream index of the audio track |
 | `subtitle_stream_index` | no | Jellyfin stream index of the subtitles, `-1` for none |
@@ -95,7 +96,7 @@ It searches your server as the token's user, so it only finds what that user can
 
 - Case, accents and punctuation don't matter: `how its made` finds *How It's Made*.
 - An exact name wins. If there isn't one, it takes a title that contains your words: `matrix reloaded` finds *The Matrix Reloaded*. Episodes don't count for those looser matches unless you ask for `item_type: Episode`. Their titles are everywhere, and "Lava" shouldn't start a cartoon episode when you wanted the lava lamp video.
-- A **show** plays one of its episodes: **Next Up** for the token's user (the next unwatched one, or the first episode once you've seen it all), or a random one with `episode: random`. The receiver reports playback under that same user, so Next Up keeps up with you.
+- A **show** plays one of its episodes: **Next Up** for the token's user (the next unwatched one, or the first episode once you've seen it all), or a random one with `episode: random`, or all of them from the very first one with `episode: first`. The receiver reports playback under that same user, so Next Up keeps up with you.
 - Same name twice (*Fargo* the movie and *Fargo* the show)? A movie or a show beats a video, which beats an episode, then the server's order decides. The others come back in `other_matches`, so you can pick with `item_type`, `library` or `item_id`.
 - `library` keeps the search inside one of your libraries: `Fargo` in `TV Shows` plays the show, in `Movies` the film.
 
@@ -132,6 +133,22 @@ Every episode in random order, then all of them again in a new order, and so on,
 The queue lives on the TV. Home Assistant sends it once and forgets about it, and the receiver moves to the next episode each time one ends. To skip, see [*Skipping*](#skipping). The receiver has its own Shuffle too, but it queues 50 episodes and stops, which on a short show means you're done after one pass.
 
 `shuffle` works with a show's own `item_id` too. It replaces `episode`, and anything that isn't a show just plays normally.
+
+## From the first episode
+
+```yaml
+action: jellyfin_cast.play_item
+data:
+  entity_id: media_player.living_room_tv
+  name: Futurama
+  episode: first
+```
+
+S01E01, then every next episode in order, the way Jellyfin lists them on the show's page: season by season, with the specials saved for the end. Like a shuffle, it goes to the TV as one queue, so the next episode starts by itself and [*Skipping*](#skipping) moves through it. The queue stops at 200 episodes, so a really long show ends there.
+
+It follows Jellyfin's own list instead of sorting by season and episode numbers. My Kaamelott folder has a `Bonus` folder full of pilots that Jellyfin numbers 1, 2, 3..., and a plain sort slipped "Pilote 01" right between the first two episodes.
+
+`episode: first` works with a show's own `item_id` too (so does `random`). If you also turn on `shuffle`, shuffle wins.
 
 ## Skipping
 
@@ -170,7 +187,7 @@ My TVs do a fancier version of that: their skip script asks Jellyfin when its re
 
 You only need one to pin an exact item, like a dashboard button that always starts the same movie, or one of two shows with the same name.
 
-- **In the Jellyfin web app:** open the movie or episode. The id is in the address bar: `…/web/#/details?id=1ffa07c043d35bab9a1c090831a41d13&serverId=…`. Shows and seasons have ids too, but you can't play those directly. Use an episode's id, or play the show by name or with `shuffle`.
+- **In the Jellyfin web app:** open the movie or episode. The id is in the address bar: `…/web/#/details?id=1ffa07c043d35bab9a1c090831a41d13&serverId=…`. Shows and seasons have ids too, but you can't play those directly. Use an episode's id, or play the show by name, or by its id with `shuffle` or `episode: first`.
 - **From a name lookup:** play it once by name and keep the `item_id` (or `series_id`, or one from `other_matches`) from the response.
 
 ## The TV picker
